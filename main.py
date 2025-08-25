@@ -22,7 +22,7 @@ async def fetch_media_data(url: str):
     
     try:
         loop = asyncio.get_running_loop()
-        response = await loop.run_in_executor(None, lambda: requests.post(api_url, json=payload, headers=headers, timeout=20))
+        response = await loop.run_in_executor(None, lambda: requests.post(api_url, json=payload, headers=headers, timeout=10))
         
         if response.status_code != 200:
             return None
@@ -54,8 +54,8 @@ def get_quality_score(quality_str):
     return 0
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.message.reply_text('Hello! Send me a URL from social media (TikTok, Instagram, etc.)')
-    
+    await update.message.reply_text('Hello! Send me a URL from social media')
+
 async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message_text = update.message.text
     if not message_text.startswith(('http://', 'https://')):
@@ -87,64 +87,58 @@ async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
             
         medias = data['medias']
         
-        # Cari media terbaik berdasarkan type
-        best_video = None
-        best_photo = None
-        best_audio = None
+        # Cari video dengan kualitas terbaik
+        best_media = None
+        best_score = 0
         
         for media in medias:
-            media_type = media.get('type', '')
             media_url = media.get('url')
-            
             if not media_url:
                 continue
                 
-            if media_type == 'video':
+            if media.get('type') == 'video':
                 quality = media.get('quality', '')
                 score = get_quality_score(quality)
-                if not best_video or score > get_quality_score(best_video.get('quality', '')):
-                    best_video = media
-            elif media_type in ['photo', 'image']:
-                if not best_photo:
-                    best_photo = media
-            elif media_type == 'audio':
-                if not best_audio:
-                    best_audio = media
+                if score > best_score:
+                    best_score = score
+                    best_media = media
+            elif not best_media:
+                best_media = media
         
-        # Prioritaskan video -> photo -> audio
-        selected_media = best_video or best_photo or best_audio or medias[0]
-        media_url = selected_media.get('url')
-        media_type = selected_media.get('type', '')
+        if not best_media:
+            best_media = medias[0]
+            
+        media_url = best_media.get('url')
+        media_type = best_media.get('type', '')
         
         if not media_url:
             await update.message.reply_text('❌ No downloadable media found.')
             return
         
-        # Buat tombol untuk kualitas alternatif (hanya video)
+        # Buat tombol untuk kualitas alternatif
         buttons = []
-        if best_video and media_type == 'video':
-            # Cari kualitas alternatif
-            alt_videos = []
-            for media in medias:
-                if (media.get('type') == 'video' and media.get('url') != media_url and 
-                    any(q in media.get('quality', '').lower() for q in ['1080', '720', 'hd'])):
-                    alt_videos.append(media)
-            
-            # Batasi maksimal 3 tombol
-            if alt_videos:
-                row_buttons = []
-                for alt_media in alt_videos[:3]:
-                    quality = alt_media.get('quality', 'HD')
-                    row_buttons.append(InlineKeyboardButton(f"📥 {quality}", url=alt_media.get('url')))
-                buttons.append(row_buttons)
+        alt_qualities = []
+        
+        for media in medias:
+            if (media.get('type') == 'video' and media.get('url') != media_url and 
+                any(q in media.get('quality', '').lower() for q in ['1080', '720', 'hd'])):
+                alt_qualities.append(media)
+        
+        # Tambahkan maksimal 3 tombol kualitas alternatif
+        if alt_qualities:
+            row_buttons = []
+            for alt_media in alt_qualities[:3]:
+                quality = alt_media.get('quality', 'HD')
+                row_buttons.append(InlineKeyboardButton(f"📥 {quality}", url=alt_media.get('url')))
+            buttons.append(row_buttons)
         
         # Tambahkan tombol owner
         buttons.append([InlineKeyboardButton("🌟 Owner", url="https://facebook.com/Datxzzfx")])
         
         keyboard = InlineKeyboardMarkup(buttons)
         
-        # Kirim media sesuai type
-        caption = f"✅ Success!\nQuality: {selected_media.get('quality', 'Best')}"
+        # Kirim media
+        caption = f"✅ Success!\nQuality: {best_media.get('quality', 'Best')}"
         
         try:
             if media_type == 'video':
@@ -177,12 +171,11 @@ async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 )
                 
         except Exception as send_error:
-            print(f"Send error: {send_error}")
             # Fallback: kirim sebagai text dengan link
             await update.message.reply_text(
                 f"✅ Download available!\n\n"
                 f"Type: {media_type}\n"
-                f"Quality: {selected_media.get('quality', 'Best')}\n"
+                f"Quality: {best_media.get('quality', 'Best')}\n"
                 f"URL: {media_url}",
                 reply_markup=keyboard,
                 parse_mode='Markdown'
